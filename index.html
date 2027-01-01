@@ -1,7 +1,9 @@
 <!DOCTYPE html>
-<html>
+<html lang="id">
 <head>
-  <base target="_top">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Absensi Center Artswim</title>
   <style>
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
     body { background: #0f172a; color: #f8fafc; margin: 0; padding: 16px; }
@@ -66,7 +68,6 @@
     button.submit:disabled { opacity: 0.6; cursor: not-allowed; }
     .hint { font-size: 12px; color: #94a3b8; margin-top: 4px; }
 
-    /* Recap Styles */
     .hero-banner {
       background: #86efac; color: #052e16; border-radius: 14px; padding: 18px 20px;
       display: flex; justify-content: space-between; align-items: center; margin: 16px 0;
@@ -246,6 +247,8 @@
   </div>
 
   <script>
+    const API_URL = 'https://script.google.com/macros/s/AKfycbxovmzs-EW7Fusu7I5Ahl7f8XhzB8pdgMjzBM5eYFjLSIVKunTvMTWd0GxyLlJAK3M/exec';
+
     const ALL_CENTERS = ['ANVEN', 'ARMED', 'AWB', 'ELITE', 'JTA'];
     const MASTER_PELATIH = [
       { nama: 'Abi', centers: ['ARMED', 'ANVEN'], aktif: true },
@@ -281,7 +284,6 @@
     let recapRows = [];
     let recapMode = 'pelatih';
 
-    // Set tanggal otomatis (Read-Only): Jumat 1 Jan 2027
     (function setAutoDate() {
       const hariArr = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
       const bulanArr = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -382,7 +384,16 @@
       box.className = 'status ' + (isError ? 'err' : 'ok');
     }
 
-    function handleSubmit() {
+    async function postApi(action, payload) {
+      const resp = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, payload })
+      });
+      return resp.json();
+    }
+
+    async function handleSubmit() {
       const payload = {
         jam: document.getElementById('jam').value.trim(),
         kolam: document.getElementById('kolam').value,
@@ -399,10 +410,11 @@
 
       const btn = document.getElementById('btn-submit');
       btn.disabled = true;
-      btn.textContent = 'Memeriksa...';
 
-      if (!forceSubmit) {
-        google.script.run.withSuccessHandler(res => {
+      try {
+        if (!forceSubmit) {
+          btn.textContent = 'Memeriksa...';
+          const res = await postApi('checkConflict', payload);
           if (res.conflicts && res.conflicts.length > 0) {
             const warn = document.getElementById('warn-box');
             warn.innerHTML = '<strong>Peringatan Bentrok:</strong><br>' + res.conflicts.join('<br>') +
@@ -411,42 +423,44 @@
             forceSubmit = true;
             btn.disabled = false;
             btn.textContent = 'Tetap Simpan';
-          } else {
-            doSave(payload, btn);
+            return;
           }
-        }).checkConflict(payload);
-      } else {
-        doSave(payload, btn);
+        }
+
+        btn.textContent = 'Menyimpan...';
+        const saveRes = await postApi('submit', payload);
+        if (saveRes.ok) {
+          showStatus(saveRes.message, false);
+          document.getElementById('warn-box').style.display = 'none';
+          document.getElementById('siswa').value = '';
+          updateRatio();
+          forceSubmit = false;
+          recapRows = [];
+        } else {
+          showStatus('Gagal menyimpan: ' + (saveRes.message || 'Unknown error'), true);
+        }
+      } catch (err) {
+        showStatus('Gagal terhubung ke server: ' + err.message, true);
+      } finally {
+        if (!forceSubmit) {
+          btn.disabled = false;
+          btn.textContent = 'Simpan Laporan';
+        }
       }
     }
 
-    function doSave(payload, btn) {
-      btn.textContent = 'Menyimpan...';
-      google.script.run.withSuccessHandler(res => {
-        showStatus(res.message, false);
-        document.getElementById('warn-box').style.display = 'none';
-        document.getElementById('siswa').value = '';
-        updateRatio();
-        forceSubmit = false;
-        btn.disabled = false;
-        btn.textContent = 'Simpan Laporan';
-        recapRows = []; // Reset cache rekap agar data baru ikut tertarik
-      }).withFailureHandler(err => {
-        showStatus('Gagal menyimpan: ' + err.message, true);
-        btn.disabled = false;
-        btn.textContent = 'Simpan Laporan';
-      }).submitAbsensi(payload);
-    }
-
-    // === LOGIKA HALAMAN REKAP ===
-    function loadRecapData() {
-      document.getElementById('recap-tbody').innerHTML =
-        '<tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:24px;">Memuat data...</td></tr>';
-      google.script.run.withSuccessHandler(rows => {
-        recapRows = rows || [];
+    async function loadRecapData() {
+      const tbody = document.getElementById('recap-tbody');
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:24px;">Memuat data...</td></tr>';
+      try {
+        const resp = await fetch(API_URL);
+        const data = await resp.json();
+        recapRows = (data && data.rows) ? data.rows : [];
         populateRecapFilters();
         renderRecap();
-      }).getRecapData();
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#f87171;padding:24px;">Gagal memuat data: ${err.message}</td></tr>`;
+      }
     }
 
     function setRecapMode(mode) {
